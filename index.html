@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<title>Color Memory Game (Fixed, Bigger Cards, No Video)</title>
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<style>
+  :root{
+    --card-w:140px;
+    --card-h:140px;
+    --gap:14px;
+  }
+  body{font-family:Arial,Helvetica,sans-serif;background:#f0f4f8;margin:0;padding:20px;color:#222;text-align:center}
+  h1{margin:6px 0 12px}
+  p{margin:0 0 14px;color:#444}
+  .screen{max-width:1200px;margin:0 auto}
+  .hidden{display:none}
+
+  /* tablero */
+  #board {
+    display:grid;
+    grid-template-columns: repeat(6, var(--card-w));
+    gap: var(--gap);
+    justify-content:center;
+    margin:18px auto 8px;
+    width: calc(var(--card-w) * 6 + var(--gap) * 5);
+  }
+
+  /* tarjeta */
+  .card {
+    width:var(--card-w);
+    height:var(--card-h);
+    perspective:900px;
+    cursor:pointer;
+  }
+  .inner {
+    position:relative;
+    width:100%;
+    height:100%;
+    transition: transform 0.5s;
+    transform-style:preserve-3d;
+    border-radius:12px;
+  }
+  .card.flipped .inner { transform: rotateY(180deg); }
+  .face {
+    position:absolute;
+    inset:0;
+    border-radius:12px;
+    backface-visibility:hidden;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-weight:700;
+    font-size:1.1rem;
+    box-shadow: 0 6px 14px rgba(0,0,0,0.08);
+  }
+  .face.front {
+    background: linear-gradient(135deg, #2b9df2 0%, #1b7ad6 100%);
+    color: white;
+    transform: rotateY(0deg);
+  }
+  .face.back {
+    background:#fff;
+    color:#111;
+    transform: rotateY(180deg);
+    padding:6px;
+    box-sizing:border-box;
+  }
+
+  /* swatch dentro de back para tarjetas de color */
+  .swatch {
+    width:80%;
+    height:80%;
+    border-radius:8px;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.12);
+    border: 2px solid rgba(0,0,0,0.12);
+  }
+
+  /* label para tarjeta 'name' */
+  .name-label {
+    padding:10px;
+    border-radius:6px;
+    background: rgba(255,255,255,0.9);
+    color: #111;
+    text-align:center;
+    width:100%;
+    box-sizing:border-box;
+    font-size:1rem;
+  }
+
+  .card.matched { cursor: default; }
+
+  /* mensajes, botones y responsivo */
+  #message { min-height:28px; margin-top:10px; font-weight:800 }
+  #goodjob { font-size:2.6rem; color:green; font-weight:900; margin-top:12px; display:none }
+  button { padding:10px 16px; border-radius:8px; border:none; background:#2196F3; color:white; font-weight:700; cursor:pointer }
+  .start-btn{ background:#4CAF50 }
+  .controls { margin-top:12px }
+
+  canvas{position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;display:none}
+
+  @media(max-width:820px){
+    :root{ --card-w:110px; --card-h:110px; }
+    #board{grid-template-columns: repeat(4, var(--card-w)); width:auto}
+  }
+  @media(max-width:480px){
+    :root{ --card-w:90px; --card-h:90px; --gap:10px;}
+    #board{grid-template-columns: repeat(3, var(--card-w));}
+    .name-label{font-size:0.9rem}
+  }
+</style>
+</head>
+<body>
+
+<div id="start-screen" class="screen">
+  <h1>Color Memory Game</h1>
+  <p>Match each color tile with its Spanish name. Flip two cards — if they match they stay face up and the name-card becomes filled with the color.</p>
+  <button class="start-btn" onclick="startGame()">Start</button>
+</div>
+
+<div id="game-screen" class="screen hidden" aria-live="polite">
+  <h1>Color Memory Game</h1>
+
+  <div id="board" aria-label="memory board"></div>
+
+  <div id="message" role="status"></div>
+  <div id="goodjob">GOOD JOB!</div>
+
+  <div class="controls">
+    <button onclick="restartGame()">Restart</button>
+  </div>
+</div>
+
+<canvas id="confetti"></canvas>
+
+<script>
+/* colores definidos */
+const COLORS = [
+  {name:'Amarillo', code:'#FFEB3B'},
+  {name:'Azul',     code:'#2196F3'},
+  {name:'Rojo',     code:'#F44336'},
+  {name:'Blanco',   code:'#FFFFFF'},
+  {name:'Negro',    code:'#212121'},
+  {name:'Verde',    code:'#4CAF50'},
+  {name:'Gris',     code:'#9E9E9E'},
+  {name:'Naranja',  code:'#FF9800'},
+  {name:'Púrpura',  code:'#9C27B0'},
+  {name:'Rosado',   code:'#FFB6C1'},
+  {name:'Marrón',   code:'#795548'}
+];
+
+function norm(s){ return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim(); }
+
+let deck = [];
+let firstCard = null;
+let secondCard = null;
+let lockBoard = false;
+let matchedPairs = 0;
+let confettiInterval = null;
+
+function startGame(){
+  document.getElementById('start-screen').classList.add('hidden');
+  document.getElementById('game-screen').classList.remove('hidden');
+  buildBoard();
+}
+function restartGame(){
+  stopConfetti();
+  document.getElementById('goodjob').style.display = 'none';
+  document.getElementById('message').textContent = '';
+  buildBoard();
+}
+function buildBoard(){
+  deck = [];
+  firstCard = null; secondCard = null; lockBoard = false; matchedPairs = 0;
+
+  COLORS.forEach((c, idx) => {
+    deck.push({id: 'color-'+idx, kind:'color', name:c.name, code:c.code, pair: idx});
+    deck.push({id: 'name-'+idx,  kind:'name',  name:c.name, code:c.code, pair: idx});
+  });
+
+  deck = deck.sort(()=>Math.random()-0.5);
+
+  const board = document.getElementById('board');
+  board.innerHTML = '';
+  deck.forEach((cardData, i) => {
+    const el = document.createElement('button');
+    el.className = 'card';
+    el.type = 'button';
+    el.setAttribute('data-index', i);
+    el.innerHTML = `
+      <div class="inner">
+        <div class="face front"></div>
+        <div class="face back"></div>
+      </div>
+    `;
+    const back = el.querySelector('.face.back');
+    if(cardData.kind === 'color'){
+      back.innerHTML = '<div class="swatch" style="background:'+cardData.code+'"></div>';
+    } else {
+      back.innerHTML = '<div class="name-label">'+cardData.name+'</div>';
+      back.querySelector('.name-label').style.background = 'transparent';
+    }
+    el._cardData = cardData;
+    el.addEventListener('click', ()=> onCardClick(el));
+    board.appendChild(el);
+  });
+}
+
+function onCardClick(el){
+  if(lockBoard) return;
+  if(el.classList.contains('flipped') || el.classList.contains('matched')) return;
+  el.classList.add('flipped');
+  if(!firstCard){ firstCard = el; return; }
+  secondCard = el;
+  lockBoard = true;
+  setTimeout(()=> checkMatch(), 500);
+}
+
+function checkMatch(){
+  const a = firstCard._cardData;
+  const b = secondCard._cardData;
+  const msg = document.getElementById('message');
+  if(a.pair === b.pair && a.kind !== b.kind){
+    firstCard.classList.add('matched');
+    secondCard.classList.add('matched');
+    const nameEl = (firstCard._cardData.kind === 'name') ? firstCard : secondCard;
+    const backFace = nameEl.querySelector('.face.back');
+    backFace.style.background = a.code;
+    const label = nameEl.querySelector('.name-label');
+    if(label){ label.style.color = 'black'; }
+    msg.textContent = 'Match!';
+    msg.style.color = 'green';
+    matchedPairs++;
+    firstCard = null; secondCard = null; lockBoard = false;
+    if(matchedPairs === COLORS.length){
+      document.getElementById('goodjob').style.display = 'block';
+      startConfetti();
+      msg.textContent = '';
+    } else {
+      setTimeout(()=>{ msg.textContent = ''; }, 700);
+    }
+  } else {
+    msg.textContent = 'No match';
+    msg.style.color = 'red';
+    setTimeout(()=>{
+      firstCard.classList.remove('flipped');
+      secondCard.classList.remove('flipped');
+      firstCard = null; secondCard = null; lockBoard = false;
+      msg.textContent = '';
+    }, 700);
+  }
+}
+
+/* confetti */
+function startConfetti(){
+  const canvas = document.getElementById('confetti');
+  canvas.style.display = 'block';
+  const ctx = canvas.getContext('2d');
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+  const pieces = Array.from({length:220}, ()=>({
+    x: Math.random()*canvas.width,
+    y: Math.random()*-canvas.height,
+    w: Math.random()*10+6,
+    h: Math.random()*6+4,
+    d: Math.random()*10+5,
+    col: `hsl(${Math.random()*360},80%,60%)`,
+    rot: Math.random()*360
+  }));
+  function draw(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    pieces.forEach(p=>{
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot * Math.PI/180);
+      ctx.fillStyle = p.col;
+      ctx.fillRect(0,0,p.w,p.h);
+      ctx.restore();
+    });
+    update();
+  }
+  function update(){
+    pieces.forEach(p=>{
+      p.y += Math.cos(p.d) + 3;
+      p.rot += 6;
+      if(p.y > canvas.height){ p.y = -20; p.x = Math.random()*canvas.width; }
+    });
+  }
+  if(confettiInterval) clearInterval(confettiInterval);
+  confettiInterval = setInterval(draw, 20);
+}
+function stopConfetti(){
+  const canvas = document.getElementById('confetti');
+  if(confettiInterval) clearInterval(confettiInterval);
+  confettiInterval = null;
+  canvas.style.display = 'none';
+}
+</script>
+
+</body>
+</html>
